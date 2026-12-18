@@ -98,7 +98,7 @@
     {
      "name": "Configure + build PJSIP (static, TLS + SRTP + video)",
      "working-directory": "pjproject",
-     "run": "export CFLAGS=\"-fPIC -O2\"\n./configure --with-ssl --enable-video --enable-v4l2 --with-sdl=/usr \\\n  --with-ffmpeg=/usr --with-openh264=/usr --with-vpx=/usr\nmake dep\nmake -j\"$(nproc)\"\n"
+     "run": "export CFLAGS=\"-fPIC -O2\"\nprintf '#define PJMEDIA_HAS_VIDEO 1\\n#define PJMEDIA_HAS_SRTP 1\\n' > pjlib/include/pj/config_site.h\n./configure --with-ssl --enable-video --enable-v4l2 --with-sdl=/usr \\\n  --with-ffmpeg=/usr --with-openh264=/usr --with-vpx=/usr\necho '---- video related defines chosen by configure ----'\ngrep -E 'VIDEO|SDL|FFMPEG|OPENH264|VPX|V4L2|SSL' pjlib/include/pj/config_auto.h || true\nmake dep\nmake -j\"$(nproc)\"\n"
     },
     {
      "name": "Build the Python module",
