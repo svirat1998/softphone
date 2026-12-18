@@ -1,1 +1,127 @@
-
+{
+ "name": "Build pjsua2 (TLS + SRTP + video)",
+ "on": "workflow_dispatch",
+ "jobs": {
+  "windows": {
+   "runs-on": "windows-2022",
+   "steps": [
+    {
+     "uses": "actions/checkout@v4",
+     "with": {
+      "repository": "pjsip/pjproject",
+      "ref": "2.15",
+      "path": "pjproject"
+     }
+    },
+    {
+     "uses": "actions/setup-python@v5",
+     "with": {
+      "python-version": "3.12",
+      "architecture": "x64"
+     }
+    },
+    {
+     "uses": "microsoft/setup-msbuild@v2"
+    },
+    {
+     "uses": "ilammy/msvc-dev-cmd@v1",
+     "with": {
+      "arch": "x64"
+     }
+    },
+    {
+     "name": "Install SWIG",
+     "shell": "pwsh",
+     "run": "choco install swig -y --no-progress\nswig -version\n"
+    },
+    {
+     "name": "Libraries (OpenSSL, SDL2, OpenH264, FFmpeg) via vcpkg",
+     "shell": "pwsh",
+     "run": "& \"$env:VCPKG_INSTALLATION_ROOT\\vcpkg.exe\" install openssl:x64-windows sdl2:x64-windows openh264:x64-windows \"ffmpeg[avcodec,avdevice,avformat,swscale]:x64-windows\" --clean-after-build\nif ($LASTEXITCODE -ne 0) { throw \"vcpkg install failed\" }\n"
+    },
+    {
+     "name": "config_site.h (TLS + SRTP + video)",
+     "shell": "pwsh",
+     "run": "@\"\n#define PJ_HAS_SSL_SOCK 1\n#define PJSIP_HAS_TLS_TRANSPORT 1\n#define PJ_SSL_SOCK_IMP PJ_SSL_SOCK_IMP_OPENSSL\n#define PJMEDIA_HAS_SRTP 1\n#define PJMEDIA_HAS_VIDEO 1\n#define PJMEDIA_HAS_OPENH264_CODEC 1\n#define PJMEDIA_HAS_FFMPEG 1\n#define PJMEDIA_HAS_FFMPEG_VID_CODEC 1\n#define PJMEDIA_VIDEO_DEV_HAS_SDL 1\n#define PJMEDIA_VIDEO_DEV_HAS_FFMPEG 1\n#define PJMEDIA_VIDEO_DEV_HAS_DSHOW 0\n\"@ | Set-Content -Encoding ASCII pjproject\\pjlib\\include\\pj\\config_site.h\nGet-Content pjproject\\pjlib\\include\\pj\\config_site.h\n"
+    },
+    {
+     "name": "Build PJSIP (Release x64)",
+     "shell": "pwsh",
+     "run": "$vp = \"$env:VCPKG_INSTALLATION_ROOT\\installed\\x64-windows\"\n$env:CL   = \"/I`\"$vp\\include`\" /I`\"$vp\\include\\SDL2`\"\"\n$env:LINK = \"/LIBPATH:`\"$vp\\lib`\"\"\nmsbuild pjproject\\pjproject-vs14.sln /m /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v143 /p:WindowsTargetPlatformVersion=10.0 /v:minimal\nif ($LASTEXITCODE -ne 0) { throw \"PJSIP build failed\" }\n"
+    },
+    {
+     "name": "Build the Python module",
+     "shell": "pwsh",
+     "run": "$vp = \"$env:VCPKG_INSTALLATION_ROOT\\installed\\x64-windows\"\n$env:INCLUDE = \"$vp\\include;$vp\\include\\SDL2;$env:INCLUDE\"\n$env:LIB     = \"$vp\\lib;$env:LIB\"\n$pj = \"$env:GITHUB_WORKSPACE\\pjproject\"\npython -m pip install --upgrade setuptools wheel\nSet-Location \"$pj\\pjsip-apps\\src\\swig\\python\"\n$inc = @(\"pjlib\",\"pjlib-util\",\"pjnath\",\"pjmedia\",\"pjsip\") | ForEach-Object { \"-I$pj\\$_\\include\" }\nswig -python -py3 -c++ @inc -o pjsua2_wrap.cpp ..\\pjsua2.i\nif ($LASTEXITCODE -ne 0) { throw \"swig failed\" }\npython setup.py build\nif ($LASTEXITCODE -ne 0) { throw \"python setup.py build failed\" }\n"
+    },
+    {
+     "name": "Assemble the pjsua2 package folder",
+     "shell": "pwsh",
+     "run": "$vp  = \"$env:VCPKG_INSTALLATION_ROOT\\installed\\x64-windows\"\n$sw  = \"$env:GITHUB_WORKSPACE\\pjproject\\pjsip-apps\\src\\swig\\python\"\n$out = \"$env:GITHUB_WORKSPACE\\out\\pjsua2\"\nNew-Item -ItemType Directory -Force $out | Out-Null\n$pyd = Get-ChildItem -Recurse \"$sw\\build\" -Filter \"_pjsua2*.pyd\" | Select-Object -First 1\nif (-not $pyd) { throw \"_pjsua2 .pyd not found\" }\nCopy-Item $pyd.FullName \"$out\\_pjsua2.pyd\"\nCopy-Item \"$sw\\pjsua2.py\" \"$out\\pjsua2.py\"\nCopy-Item \"$vp\\bin\\*.dll\" $out\n@'\nimport os\nimport sys\n\n_pkg_dir = os.path.dirname(__file__)\nif hasattr(os, \"add_dll_directory\"):\n    os.add_dll_directory(_pkg_dir)\n_old_path = os.environ.get(\"PATH\", \"\")\nos.environ[\"PATH\"] = _pkg_dir + os.pathsep + _old_path\nif _pkg_dir not in sys.path:\n    sys.path.insert(0, _pkg_dir)\nfrom .pjsua2 import *\nos.environ[\"PATH\"] = _old_path\ndel _old_path, _pkg_dir\n__version__ = \"2.15\"\n'@ | Set-Content -Encoding UTF8 \"$out\\__init__.py\"\nGet-ChildItem $out | Select-Object Name, Length\n"
+    },
+    {
+     "name": "Check TLS + video are really in the build",
+     "shell": "pwsh",
+     "run": "@'\nimport sys\nsys.path.insert(0, r\"out\")\nimport pjsua2 as pj\nep = pj.Endpoint(); ep.libCreate(); ep.libInit(pj.EpConfig())\ncodecs = [c.codecId for c in ep.videoCodecEnum2()]\nprint(\"video codecs:\", codecs)\ntry:\n    print(\"video devices:\", [(d.name, d.dir) for d in ep.vidDevManager().enumDev2()])\nexcept Exception as e:\n    print(\"video devices: error\", e)\ntls_ok = True\ntry:\n    tc = pj.TransportConfig(); tc.port = 0\n    ep.transportCreate(pj.PJSIP_TRANSPORT_TLS, tc)\nexcept Exception as e:\n    tls_ok = False; print(\"TLS error:\", e)\nprint(\"TLS:\", tls_ok)\nep.libDestroy()\nsys.exit(0 if (codecs and tls_ok) else 1)\n'@ | python -\nif ($LASTEXITCODE -ne 0) { throw \"TLS or video missing in the new build\" }\n"
+    },
+    {
+     "uses": "actions/upload-artifact@v4",
+     "if": "always()",
+     "with": {
+      "name": "pjsua2-windows-py312",
+      "path": "out/"
+     }
+    }
+   ]
+  },
+  "linux": {
+   "runs-on": "ubuntu-22.04",
+   "steps": [
+    {
+     "uses": "actions/checkout@v4",
+     "with": {
+      "repository": "pjsip/pjproject",
+      "ref": "2.15",
+      "path": "pjproject"
+     }
+    },
+    {
+     "uses": "actions/setup-python@v5",
+     "with": {
+      "python-version": "3.12"
+     }
+    },
+    {
+     "name": "Libraries",
+     "run": "sudo apt-get update\nsudo apt-get install -y build-essential swig pkg-config libssl-dev libasound2-dev uuid-dev libopus-dev \\\n  libsdl2-dev libv4l-dev libvpx-dev libopenh264-dev \\\n  libavformat-dev libavcodec-dev libswscale-dev libavutil-dev\npython -m pip install --upgrade setuptools wheel\n"
+    },
+    {
+     "name": "Configure + build PJSIP (static, TLS + SRTP + video)",
+     "working-directory": "pjproject",
+     "run": "export CFLAGS=\"-fPIC -O2\"\n./configure --with-ssl --enable-video --enable-v4l2 --with-sdl=/usr \\\n  --with-ffmpeg=/usr --with-openh264=/usr --with-vpx=/usr\nmake dep\nmake -j\"$(nproc)\"\n"
+    },
+    {
+     "name": "Build the Python module",
+     "working-directory": "pjproject/pjsip-apps/src/swig/python",
+     "run": "make\npython setup.py build\n"
+    },
+    {
+     "name": "Collect files",
+     "run": "mkdir -p out\ncp pjproject/pjsip-apps/src/swig/python/pjsua2.py out/\ncp \"$(find pjproject/pjsip-apps/src/swig/python/build -name '_pjsua2*.so' | head -n1)\" out/\nls -la out\n"
+    },
+    {
+     "name": "Check TLS + video are really in the build",
+     "run": "PYTHONPATH=out python - <<'EOF'\nimport sys\nimport pjsua2 as pj\nep = pj.Endpoint(); ep.libCreate(); ep.libInit(pj.EpConfig())\ncodecs = [c.codecId for c in ep.videoCodecEnum2()]\nprint(\"video codecs:\", codecs)\ntry:\n    print(\"video devices:\", [(d.name, d.dir) for d in ep.vidDevManager().enumDev2()])\nexcept Exception as e:\n    print(\"video devices: error\", e)\ntls_ok = True\ntry:\n    tc = pj.TransportConfig(); tc.port = 0\n    ep.transportCreate(pj.PJSIP_TRANSPORT_TLS, tc)\nexcept Exception as e:\n    tls_ok = False; print(\"TLS error:\", e)\nprint(\"TLS:\", tls_ok)\nep.libDestroy()\nsys.exit(0 if (codecs and tls_ok) else 1)\nEOF\n"
+    },
+    {
+     "uses": "actions/upload-artifact@v4",
+     "if": "always()",
+     "with": {
+      "name": "pjsua2-linux-py312",
+      "path": "out/"
+     }
+    }
+   ]
+  }
+ }
+}
