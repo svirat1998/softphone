@@ -35,14 +35,14 @@
      "run": "choco install swig -y --no-progress\nswig -version\n"
     },
     {
-     "name": "Libraries (OpenSSL, SDL2, OpenH264, FFmpeg) via vcpkg",
+     "name": "Libraries (OpenSSL, SDL2, OpenH264) via vcpkg",
      "shell": "pwsh",
-     "run": "& \"$env:VCPKG_INSTALLATION_ROOT\\vcpkg.exe\" install openssl:x64-windows sdl2:x64-windows openh264:x64-windows \"ffmpeg[avcodec,avdevice,avformat,swscale]:x64-windows\" --clean-after-build\nif ($LASTEXITCODE -ne 0) { throw \"vcpkg install failed\" }\n"
+     "run": "& \"$env:VCPKG_INSTALLATION_ROOT\\vcpkg.exe\" install openssl:x64-windows sdl2:x64-windows openh264:x64-windows --clean-after-build\nif ($LASTEXITCODE -ne 0) { throw \"vcpkg install failed\" }\n"
     },
     {
-     "name": "config_site.h (TLS + SRTP + video)",
+     "name": "config_site.h (TLS + SRTP + video, no FFmpeg)",
      "shell": "pwsh",
-     "run": "@\"\n#define PJ_HAS_SSL_SOCK 1\n#define PJSIP_HAS_TLS_TRANSPORT 1\n#define PJ_SSL_SOCK_IMP PJ_SSL_SOCK_IMP_OPENSSL\n#define PJMEDIA_HAS_SRTP 1\n#define PJMEDIA_HAS_VIDEO 1\n#define PJMEDIA_HAS_OPENH264_CODEC 1\n#define PJMEDIA_HAS_FFMPEG 1\n#define PJMEDIA_HAS_FFMPEG_VID_CODEC 1\n#define PJMEDIA_VIDEO_DEV_HAS_SDL 1\n#define PJMEDIA_VIDEO_DEV_HAS_FFMPEG 1\n#define PJMEDIA_VIDEO_DEV_HAS_DSHOW 0\n\"@ | Set-Content -Encoding ASCII pjproject\\pjlib\\include\\pj\\config_site.h\nGet-Content pjproject\\pjlib\\include\\pj\\config_site.h\n"
+     "run": "@\"\n#define PJ_HAS_SSL_SOCK 1\n#define PJSIP_HAS_TLS_TRANSPORT 1\n#define PJ_SSL_SOCK_IMP PJ_SSL_SOCK_IMP_OPENSSL\n#define PJMEDIA_HAS_SRTP 1\n#define PJMEDIA_HAS_VIDEO 1\n#define PJMEDIA_HAS_LIBYUV 1\n#define PJMEDIA_HAS_OPENH264_CODEC 1\n#define PJMEDIA_VIDEO_DEV_HAS_SDL 1\n#define PJMEDIA_VIDEO_DEV_HAS_DSHOW 1\n\"@ | Set-Content -Encoding ASCII pjproject\\pjlib\\include\\pj\\config_site.h\nGet-Content pjproject\\pjlib\\include\\pj\\config_site.h\n"
     },
     {
      "name": "Build PJSIP (Release x64)",
@@ -52,7 +52,7 @@
     {
      "name": "Build the Python module",
      "shell": "pwsh",
-     "run": "$vp = \"$env:VCPKG_INSTALLATION_ROOT\\installed\\x64-windows\"\n$env:INCLUDE = \"$vp\\include;$vp\\include\\SDL2;$env:INCLUDE\"\n$env:LIB     = \"$vp\\lib;$env:LIB\"\n$pj = \"$env:GITHUB_WORKSPACE\\pjproject\"\npython -m pip install --upgrade setuptools wheel\nSet-Location \"$pj\\pjsip-apps\\src\\swig\\python\"\n$inc = @(\"pjlib\",\"pjlib-util\",\"pjnath\",\"pjmedia\",\"pjsip\") | ForEach-Object { \"-I$pj\\$_\\include\" }\nswig -python -py3 -c++ @inc -o pjsua2_wrap.cpp ..\\pjsua2.i\nif ($LASTEXITCODE -ne 0) { throw \"swig failed\" }\npython setup.py build\nif ($LASTEXITCODE -ne 0) { throw \"python setup.py build failed\" }\n"
+     "run": "$vp = \"$env:VCPKG_INSTALLATION_ROOT\\installed\\x64-windows\"\n$env:INCLUDE = \"$vp\\include;$vp\\include\\SDL2;$env:INCLUDE\"\n$env:LIB     = \"$vp\\lib;$env:LIB\"\n$env:LINK    = \"/LIBPATH:`\"$vp\\lib`\" SDL2.lib openh264.lib libssl.lib libcrypto.lib\"\n$pj = \"$env:GITHUB_WORKSPACE\\pjproject\"\npython -m pip install --upgrade setuptools wheel\nSet-Location \"$pj\\pjsip-apps\\src\\swig\\python\"\n$inc = @(\"pjlib\",\"pjlib-util\",\"pjnath\",\"pjmedia\",\"pjsip\") | ForEach-Object { \"-I$pj\\$_\\include\" }\nswig -python -py3 -c++ @inc -o pjsua2_wrap.cpp ..\\pjsua2.i\nif ($LASTEXITCODE -ne 0) { throw \"swig failed\" }\npython setup.py build\nif ($LASTEXITCODE -ne 0) { throw \"python setup.py build failed\" }\n"
     },
     {
      "name": "Assemble the pjsua2 package folder",
